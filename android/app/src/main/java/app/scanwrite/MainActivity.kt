@@ -1,11 +1,13 @@
 package app.scanwrite
 
 import android.Manifest
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -83,25 +85,68 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private var resumed = false
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         checkNfc()
-        // Reader mode: while the app is open, cards come to us and Android's
-        // "choose an app" popup never takes them.
-        nfc?.enableReaderMode(
-            this, ::onTag,
-            NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
-                NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or
-                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
-            Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) }
-        )
+        holdNfc()
         if (state == State.SCANNING) startCamera()
+        CrashLog.takeLast(this)?.let { showStatus("Last time the app stopped:\n$it") }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) holdNfc()
     }
 
     override fun onPause() {
         super.onPause()
-        nfc?.disableReaderMode(this)
+        resumed = false
+        try { nfc?.disableReaderMode(this) } catch (_: Exception) {}
+        try { nfc?.disableForegroundDispatch(this) } catch (_: Exception) {}
         scanner.stop()
+    }
+
+    /**
+     * Keep every card tap for this app, so Android's own "New tag scanned" screen never takes it.
+     * Two layers: reader mode (main), plus foreground dispatch as a fallback in case the phone
+     * drops reader mode (seen on Samsung while the camera opens/closes). Safe to call repeatedly.
+     */
+    private fun holdNfc() {
+        val adapter = nfc ?: return
+        if (!resumed || !adapter.isEnabled) return
+        try {
+            val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val pi = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags
+            )
+            adapter.enableForegroundDispatch(this, pi, null, null)
+        } catch (_: Exception) {}
+        try {
+            adapter.enableReaderMode(
+                this, ::onTag,
+                NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+                    NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or
+                    NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+                Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) }
+            )
+        } catch (_: Exception) {}
+    }
+
+    /** Fallback path: a card that came through foreground dispatch instead of reader mode. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val tag: Tag? = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG, Tag::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(NfcAdapter.EXTRA_TAG)
+        }
+        if (tag != null) Thread { onTag(tag) }.start()
+        holdNfc()
     }
 
     override fun onDestroy() {
@@ -207,6 +252,8 @@ class MainActivity : AppCompatActivity() {
         pendingUrl = url
         state = State.WAITING_CARD
         scanner.stop() // camera off while writing, back on after
+        holdNfc()
+        main.postDelayed({ if (state == State.WAITING_CARD) holdNfc() }, 400)
         feedback.tick()
         showPanel("📶", "Tap your card", url, "Hold the card flat on the back of the phone",
             primary = null,
@@ -254,6 +301,7 @@ class MainActivity : AppCompatActivity() {
         state = State.SCANNING
         updateCameraButtons()
         startCamera()
+        main.postDelayed({ holdNfc() }, 400)
     }
 
     // ---------- UI helpers ----------
