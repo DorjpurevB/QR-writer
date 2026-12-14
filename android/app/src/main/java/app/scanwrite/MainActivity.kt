@@ -273,14 +273,7 @@ class MainActivity : AppCompatActivity() {
         isicCandidate = null
         ignoredCode = number
         ignoredLastSeen = now
-        val link = Isic.linkFor(number)
-        if (link != null) {
-            waitForCard(link)
-        } else {
-            feedback.tick()
-            showStatus("ISIC number: ${Isic.format(number)}\n(link format not set up yet)")
-            main.postDelayed({ if (state == State.SCANNING) showStatus(idleText()) }, 4000)
-        }
+        waitForCard(Isic.linkFor(number))
     }
 
     // ---------- Write flow ----------
