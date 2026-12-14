@@ -1,0 +1,33 @@
+# QR-writer Android app
+
+Native Android version of Scan & Write: scan a QR code, tap an NFC card, the link is written, the camera comes back.
+
+## Install on the phone
+1. On the phone, open the repo's **Releases** page and download `QR-writer.apk` from the newest release.
+2. Open the file. Android asks to allow installs from your browser or Files app: allow it, then **Install**.
+3. Open **Scan & Write**, allow the camera. Turn NFC on if the red banner asks.
+
+New versions install over the old one (same signing key, higher version number).
+
+## Use
+- Point at a QR code with a link. The screen says **Tap your card**: hold the card on the back of the phone.
+- Green **Written** = done; it vibrates, beeps, and goes back to the camera after 1.5 s.
+- **Write failed**: tap **Retry** and tap the card again, or **Cancel**.
+- Top bar: written counter, **Confirm first** (show the link before writing), **Camera off/on**, **Lens** (switch back camera), **Zoom** (1×/2×/3×). Tap the preview to focus.
+
+## Code (app/src/main/java/app/scanwrite/)
+| File | What |
+|---|---|
+| `MainActivity.kt` | the screen and its states (scanning → tap card → writing → written / failed) |
+| `QrScanner.kt` | camera preview + QR decoding (CameraX + ML Kit, bundled model, works offline) |
+| `NfcWriter.kt` | writes the link as an NDEF URI record; formats blank cards; retries once; reads back to check |
+| `Links.kt` | decides whether QR text is a link |
+| `Prefs.kt` | remembered settings (add new ones here) |
+| `Feedback.kt` | vibrate and beep |
+
+Why it's simpler than the web app: the app holds NFC in **reader mode** while it's open, so Android's "choose an app" popup never takes the card, and camera and NFC don't fight like they do in Chrome. No reloads, no screen tap.
+
+## Build
+Push to GitHub: `.github/workflows/android-apk.yml` builds and publishes a release (main = latest; other branches = pre-release). Locally with the Android SDK: `cd android && ./gradlew assembleRelease`.
+
+Signing: `app/scanwrite.keystore` (password `scanwrite`) is in the repo so every build can update the installed app. That's fine for a private app; to keep the key private, add repo secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (the workflow uses them when present). Changing keys means uninstalling the old app once.

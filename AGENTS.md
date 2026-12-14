@@ -7,6 +7,7 @@ A one-page Android web app that scans a QR code and writes its link to an NFC ca
 | Path | What it holds |
 |---|---|
 | `index.html`, `manifest.json` | the product: the live site. Kept at the root because Vercel serves the repo root as a static site (deliberate break of factory-vs-product); `.vercelignore` keeps everything else off the site |
+| `android/` | the native Android app (Kotlin). Built into an APK by `.github/workflows/android-apk.yml` and published as a GitHub release; see `android/README.md` |
 | `stages/` | the change pipeline, in order: request → build → verify → release |
 | `_shared/` | factory: the owner's requirements and Web NFC platform rules |
 | `_templates/` | blank starters: a new change request is a copy |

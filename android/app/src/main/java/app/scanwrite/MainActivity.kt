@@ -1,0 +1,313 @@
+package app.scanwrite
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.View
+import android.view.WindowManager
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import app.scanwrite.databinding.ActivityMainBinding
+
+/**
+ * One screen: scan a QR code, tap the card, the link is written, back to the camera.
+ *
+ * States: SCANNING -> (CONFIRM) -> WAITING_CARD -> WRITING -> WRITTEN -> SCANNING
+ *                                                        \-> FAILED -> Retry / Cancel
+ * PAUSED = camera turned off with the Camera button.
+ */
+class MainActivity : AppCompatActivity() {
+
+    enum class State { SCANNING, PAUSED, CONFIRM, WAITING_CARD, WRITING, WRITTEN, FAILED }
+
+    private lateinit var ui: ActivityMainBinding
+    private lateinit var prefs: Prefs
+    private lateinit var feedback: Feedback
+    private lateinit var scanner: QrScanner
+    private var nfc: NfcAdapter? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile private var state = State.SCANNING
+    @Volatile private var pendingUrl: String? = null
+
+    /** A code we just handled; ignored until it has been out of view for a moment. */
+    private var ignoredCode: String? = null
+    private var ignoredLastSeen = 0L
+    private var lastWarnedText: String? = null
+
+    private val zoomSteps = floatArrayOf(1f, 2f, 3f)
+
+    private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startCamera() else showStatus("Camera permission is needed. Tap here to allow it.")
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ui = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(ui.root)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        prefs = Prefs(this)
+        feedback = Feedback(this)
+        nfc = NfcAdapter.getDefaultAdapter(this)
+        scanner = QrScanner(this, ui.preview, ::onFrame)
+
+        ui.confirmFirst.isChecked = prefs.confirmFirst
+        ui.confirmFirst.setOnCheckedChangeListener { _, on -> prefs.confirmFirst = on }
+        ui.cameraBtn.setOnClickListener { toggleCamera() }
+        ui.lensBtn.setOnClickListener { nextLens() }
+        ui.zoomBtn.setOnClickListener { nextZoom() }
+        ui.nfcBanner.setOnClickListener { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
+        ui.status.setOnClickListener { if (!hasCameraPermission()) requestCameraOrOpenSettings() }
+        updateCount()
+        updateCameraButtons()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when (state) {
+                    State.SCANNING, State.PAUSED -> finish()
+                    State.WRITING -> Unit
+                    else -> backToScanning()
+                }
+            }
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkNfc()
+        // Reader mode: while the app is open, cards come to us and Android's
+        // "choose an app" popup never takes them.
+        nfc?.enableReaderMode(
+            this, ::onTag,
+            NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NFC_F or NfcAdapter.FLAG_READER_NFC_V or
+                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+            Bundle().apply { putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250) }
+        )
+        if (state == State.SCANNING) startCamera()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        nfc?.disableReaderMode(this)
+        scanner.stop()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        main.removeCallbacksAndMessages(null)
+        scanner.close()
+        feedback.release()
+    }
+
+    // ---------- Camera ----------
+
+    private fun hasCameraPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCamera() {
+        if (!hasCameraPermission()) {
+            askCamera.launch(Manifest.permission.CAMERA)
+            return
+        }
+        scanner.start(prefs.lensIndex, prefs.zoom)
+        ui.aim.visibility = View.VISIBLE
+        showStatus("Point the camera at a QR code")
+    }
+
+    private fun requestCameraOrOpenSettings() {
+        if (shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
+            askCamera.launch(Manifest.permission.CAMERA)
+        } else {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun toggleCamera() {
+        if (state == State.PAUSED) {
+            state = State.SCANNING
+            startCamera()
+        } else if (state == State.SCANNING) {
+            state = State.PAUSED
+            scanner.stop()
+            ui.aim.visibility = View.INVISIBLE
+            showStatus("Camera is off")
+        }
+        updateCameraButtons()
+    }
+
+    private fun nextLens() {
+        prefs.lensIndex = (prefs.lensIndex + 1) % scanner.backCameraCount.coerceAtLeast(1)
+        if (state == State.SCANNING) scanner.start(prefs.lensIndex, prefs.zoom)
+        updateCameraButtons()
+    }
+
+    private fun nextZoom() {
+        val i = zoomSteps.indexOfFirst { it == prefs.zoom }
+        prefs.zoom = zoomSteps[(i + 1) % zoomSteps.size]
+        scanner.setZoom(prefs.zoom)
+        updateCameraButtons()
+    }
+
+    private fun updateCameraButtons() {
+        ui.cameraBtn.text = if (state == State.PAUSED) "Camera on" else "Camera off"
+        ui.lensBtn.text = "Lens ${prefs.lensIndex + 1}"
+        ui.zoomBtn.text = "${prefs.zoom.toInt()}×"
+    }
+
+    /** Every analysed frame, with the QR texts in view. */
+    private fun onFrame(codes: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        val ignored = ignoredCode
+        if (ignored != null) {
+            if (ignored in codes) ignoredLastSeen = now
+            else if (now - ignoredLastSeen > 1000) ignoredCode = null
+        }
+        if (state != State.SCANNING) return
+
+        val code = codes.firstOrNull { it != ignoredCode } ?: return
+        val url = Links.fromQr(code)
+        if (url == null) {
+            if (code != lastWarnedText) {
+                lastWarnedText = code
+                feedback.tick()
+                showStatus("This QR code has no link:\n${code.take(80)}")
+                main.postDelayed({ if (state == State.SCANNING) showStatus("Point the camera at a QR code") }, 2500)
+            }
+            return
+        }
+        ignoredCode = code
+        ignoredLastSeen = now
+        if (prefs.confirmFirst) showConfirm(url) else waitForCard(url)
+    }
+
+    // ---------- Write flow ----------
+
+    private fun showConfirm(url: String) {
+        state = State.CONFIRM
+        pendingUrl = url
+        scanner.stop()
+        showPanel("🔗", "Write this link?", url, "",
+            primary = "Write" to { waitForCard(url) },
+            secondary = "Skip" to { backToScanning() })
+    }
+
+    private fun waitForCard(url: String) {
+        pendingUrl = url
+        state = State.WAITING_CARD
+        scanner.stop() // camera off while writing, back on after
+        feedback.tick()
+        showPanel("📶", "Tap your card", url, "Hold the card flat on the back of the phone",
+            primary = null,
+            secondary = "Cancel" to { backToScanning() })
+    }
+
+    /** NFC reader thread. */
+    private fun onTag(tag: Tag) {
+        val url: String
+        synchronized(this) {
+            if (state != State.WAITING_CARD) return
+            url = pendingUrl ?: return
+            state = State.WRITING
+        }
+        main.post { showPanel("⏳", "Writing…", url, "Keep the card still", null, null) }
+
+        when (val result = NfcWriter.write(tag, url)) {
+            is NfcWriter.Result.Ok -> main.post { onWritten(url) }
+            is NfcWriter.Result.Failed -> main.post { onFailed(url, result.reason) }
+        }
+    }
+
+    private fun onWritten(url: String) {
+        state = State.WRITTEN
+        prefs.writtenCount += 1
+        updateCount()
+        feedback.success()
+        showPanel("✅", "Written", url, "", null, null)
+        ui.panel.setBackgroundColor(0xF21B5E20.toInt())
+        // Keep holding NFC for a moment so the card isn't read again, then back to the camera.
+        main.postDelayed({ if (state == State.WRITTEN) backToScanning() }, 1500)
+    }
+
+    private fun onFailed(url: String, reason: String) {
+        state = State.FAILED
+        feedback.error()
+        showPanel("❌", "Write failed", url, reason,
+            primary = "Retry" to { waitForCard(url) },
+            secondary = "Cancel" to { backToScanning() })
+    }
+
+    private fun backToScanning() {
+        pendingUrl = null
+        ui.panel.visibility = View.GONE
+        state = State.SCANNING
+        updateCameraButtons()
+        startCamera()
+    }
+
+    // ---------- UI helpers ----------
+
+    private fun showPanel(
+        icon: String,
+        title: String,
+        url: String,
+        detail: String,
+        primary: Pair<String, () -> Unit>?,
+        secondary: Pair<String, () -> Unit>?,
+    ) {
+        ui.panel.setBackgroundColor(0xF2101418.toInt())
+        ui.panel.visibility = View.VISIBLE
+        ui.panelIcon.text = icon
+        ui.panelTitle.text = title
+        ui.panelUrl.text = url
+        ui.panelDetail.text = detail
+        ui.panelDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+        bindButton(ui.primaryBtn, primary)
+        bindButton(ui.secondaryBtn, secondary)
+    }
+
+    private fun bindButton(button: android.widget.Button, action: Pair<String, () -> Unit>?) {
+        if (action == null) {
+            button.visibility = View.GONE
+            button.setOnClickListener(null)
+        } else {
+            button.visibility = View.VISIBLE
+            button.text = action.first
+            button.setOnClickListener { action.second() }
+        }
+    }
+
+    private fun showStatus(text: String) {
+        ui.status.text = text
+    }
+
+    private fun updateCount() {
+        ui.count.text = "Written: ${prefs.writtenCount}"
+    }
+
+    private fun checkNfc() {
+        val adapter = nfc
+        when {
+            adapter == null -> {
+                ui.nfcBanner.text = "This phone has no NFC, so cards can't be written."
+                ui.nfcBanner.visibility = View.VISIBLE
+            }
+            !adapter.isEnabled -> {
+                ui.nfcBanner.text = "NFC is off. Tap here to turn it on."
+                ui.nfcBanner.visibility = View.VISIBLE
+            }
+            else -> ui.nfcBanner.visibility = View.GONE
+        }
+    }
+}
