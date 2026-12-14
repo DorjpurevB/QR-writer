@@ -1,11 +1,13 @@
 package app.scanwrite
 
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Size
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.mlkit.vision.MlKitAnalyzer
@@ -18,6 +20,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.util.concurrent.Executors
 
 /**
  * Camera preview + continuous recognition (CameraX + ML Kit, on-device, offline).
@@ -43,14 +46,32 @@ class CameraScanner(
     private val mainExecutor = ContextCompat.getMainExecutor(activity)
     private val controller = LifecycleCameraController(activity)
 
-    var mode = Mode.QR
-        set(value) {
-            field = value
-            setAnalyzer()
-        }
+    /** Switching mode only swaps which detector reads the next frame: the camera keeps running. */
+    @Volatile var mode = Mode.QR
 
     var running = false
         private set
+
+    private val analysisExecutor = Executors.newSingleThreadExecutor()
+    private val qrAnalyzer = analyzerFor(Mode.QR)
+    private val ocrAnalyzer = analyzerFor(Mode.TEXT)
+
+    /**
+     * One analyzer for the camera's whole life, passing each frame to the current mode's
+     * detector. Swapping analyzers on the camera controller restarts the camera
+     * (that froze the preview on every QR / ISIC switch), so we never do that.
+     */
+    private val switcher = object : ImageAnalysis.Analyzer {
+        override fun analyze(image: ImageProxy) {
+            (if (mode == Mode.QR) qrAnalyzer else ocrAnalyzer).analyze(image)
+        }
+        override fun getDefaultTargetResolution(): Size = Size(1280, 720)
+        override fun getTargetCoordinateSystem(): Int = ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED
+        override fun updateTransform(matrix: Matrix?) {
+            qrAnalyzer.updateTransform(matrix)
+            ocrAnalyzer.updateTransform(matrix)
+        }
+    }
 
     init {
         // First back camera = the main lens, which focuses close (the wide lens often can't).
@@ -61,34 +82,30 @@ class CameraScanner(
                 ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
             ).build()
         controller.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
-        setAnalyzer()
+        // Frames are analysed off the UI thread; results come back on it.
+        controller.setImageAnalysisAnalyzer(analysisExecutor, switcher)
         previewView.controller = controller
     }
 
-    private fun setAnalyzer() {
-        val current = mode
-        val detector = if (current == Mode.QR) qr else ocr
-        controller.clearImageAnalysisAnalyzer()
-        controller.setImageAnalysisAnalyzer(
-            mainExecutor,
-            MlKitAnalyzer(listOf(detector), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED, mainExecutor) { result ->
-                if (running && mode == current) {
-                    // pairs of (text, position on screen)
-                    val found: List<Pair<String, Rect?>> = if (current == Mode.QR) {
-                        result.getValue(qr).orEmpty().mapNotNull { b -> b.rawValue?.let { it to b.boundingBox } }
-                    } else {
-                        result.getValue(ocr)?.textBlocks.orEmpty()
-                            .flatMap { it.lines }
-                            .map { it.text to it.boundingBox }
-                    }
-                    val box = aimBox()
-                    val inBox = found.filter { (_, r) ->
-                        r != null && (box == null || box.contains(r.exactCenterX(), r.exactCenterY()))
-                    }.map { it.first }
-                    onFrame(current, found.map { it.first }, inBox)
+    private fun analyzerFor(forMode: Mode): MlKitAnalyzer {
+        val detector = if (forMode == Mode.QR) qr else ocr
+        return MlKitAnalyzer(listOf(detector), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED, mainExecutor) { result ->
+            if (running && mode == forMode) {
+                // pairs of (text, position on screen)
+                val found: List<Pair<String, Rect?>> = if (forMode == Mode.QR) {
+                    result.getValue(qr).orEmpty().mapNotNull { b -> b.rawValue?.let { it to b.boundingBox } }
+                } else {
+                    result.getValue(ocr)?.textBlocks.orEmpty()
+                        .flatMap { it.lines }
+                        .map { it.text to it.boundingBox }
                 }
+                val box = aimBox()
+                val inBox = found.filter { (_, r) ->
+                    r != null && (box == null || box.contains(r.exactCenterX(), r.exactCenterY()))
+                }.map { it.first }
+                onFrame(forMode, found.map { it.first }, inBox)
             }
-        )
+        }
     }
 
     fun start() {
@@ -106,5 +123,6 @@ class CameraScanner(
         controller.clearImageAnalysisAnalyzer()
         qr.close()
         ocr.close()
+        analysisExecutor.shutdown()
     }
 }
