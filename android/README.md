@@ -14,6 +14,7 @@ New versions install over the old one (same signing key, higher version number).
 - Green **Written** = done; it vibrates, beeps, and goes back to the camera after 1.5 s.
 - **Write failed**: tap **Retry** and tap the card again, or **Cancel**.
 - Instructions are at the top. Bottom buttons switch mode: **QR code** or **ISIC number** (reads the card number with OCR).
+- **⋮ menu** (top right): **Read card** (type, serial, ATQA/SAK, size, writable, records, like NFC Tools), **Erase card** (empty NDEF message), **Format memory** (clears all user memory and sets up NDEF; NTAG/Ultralight). Pick one, then tap the card.
 - Only what's inside the white box is scanned (its centre must be in the box). Tap the preview to focus, pinch to zoom.
 - ISIC mode: the box becomes a wide strip for the number line. The number (letter, 12 digits, letter) must read the same twice in a row; then it is written as `https://membro.mn/isic/<number>`, same as a QR link.
 
@@ -22,6 +23,7 @@ New versions install over the old one (same signing key, higher version number).
 |---|---|
 | `MainActivity.kt` | the screen and its states (scanning → tap card → writing → written / failed) |
 | `CameraScanner.kt` | camera preview + recognition in two modes, QR or text (CameraX controller + ML Kit, bundled models, offline); positions come back in screen coordinates for the aim-box check |
+| `NfcTools.kt` | the menu's tools: read card details, erase, format memory |
 | `Isic.kt` | finds the ISIC number in OCR text, and `linkFor(number)`, the link to write |
 | `NfcWriter.kt` | writes the link as an NDEF URI record; formats blank cards; retries once; reads back to check; if that fails, falls back to `NtagFormatter` |
 | `NtagFormatter.kt` | "format memory, then write" for NTAG213/215/216 and Ultralight cards: rewrites the NDEF header and writes the link page by page, then reads it back |

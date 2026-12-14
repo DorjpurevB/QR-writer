@@ -52,6 +52,53 @@ object NtagFormatter {
         }
     }
 
+    /**
+     * "Format memory" like NFC Tools: NDEF header + empty NDEF message, and every other
+     * user page cleared to zero. Takes a second or two on big cards: hold still.
+     */
+    fun formatMemory(tag: Tag) {
+        val ul = MifareUltralight.get(tag) ?: throw IOException("Not an NTAG/Ultralight card")
+        ul.use {
+            it.connect()
+            it.timeout = 1000
+            val ccSize = capacityCode(it)
+            val cc = it.readPages(3).copyOfRange(0, 4)
+            val wanted = byteArrayOf(0xE1.toByte(), 0x10, ccSize.toByte(), 0x00)
+            if (!cc.contentEquals(wanted)) it.writePage(3, wanted)
+            it.writePage(4, byteArrayOf(0x03, 0x00, 0xFE.toByte(), 0x00))
+            val lastPage = 4 + ccSize * 8 / 4 - 1
+            val zero = ByteArray(4)
+            for (page in 5..lastPage) it.writePage(page, zero)
+        }
+    }
+
+    /** Chip name from GET_VERSION, e.g. "NTAG215", or null if unknown. */
+    fun chipName(tag: Tag): String? {
+        val ul = MifareUltralight.get(tag) ?: return null
+        return try {
+            ul.use {
+                it.connect()
+                val v = it.transceive(byteArrayOf(0x60))
+                if (v.size < 7) return null
+                val ntag = (v[2].toInt() and 0xFF) == 0x04
+                when (v[6].toInt() and 0xFF) {
+                    0x0F -> if (ntag) "NTAG213" else null
+                    0x11 -> if (ntag) "NTAG215" else null
+                    0x13 -> if (ntag) "NTAG216" else null
+                    0x0B -> if (ntag) "NTAG210" else "MIFARE Ultralight EV1 (MF0UL11)"
+                    0x0E -> if (ntag) "NTAG212" else "MIFARE Ultralight EV1 (MF0UL21)"
+                    else -> null
+                }
+            }
+        } catch (_: Exception) {
+            when (ul.type) {
+                MifareUltralight.TYPE_ULTRALIGHT_C -> "MIFARE Ultralight C"
+                MifareUltralight.TYPE_ULTRALIGHT -> "MIFARE Ultralight"
+                else -> null
+            }
+        }
+    }
+
     /** NDEF data area size / 8, as the capability container stores it. */
     private fun capacityCode(ul: MifareUltralight): Int {
         val version = try { ul.transceive(byteArrayOf(0x60)) } catch (_: Exception) { null }

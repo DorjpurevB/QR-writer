@@ -20,6 +20,7 @@ import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -35,7 +36,7 @@ import app.scanwrite.databinding.ActivityMainBinding
  */
 class MainActivity : AppCompatActivity() {
 
-    enum class State { SCANNING, WAITING_CARD, WRITING, WRITTEN, FAILED }
+    enum class State { SCANNING, WAITING_CARD, WRITING, WRITTEN, FAILED, TOOL, TOOL_BUSY, TOOL_DONE }
 
     private lateinit var ui: ActivityMainBinding
     private lateinit var prefs: Prefs
@@ -46,6 +47,8 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile private var state = State.SCANNING
     @Volatile private var pendingUrl: String? = null
+    /** Menu tool waiting for a card (read / erase / format), in state TOOL. */
+    @Volatile private var toolAction: NfcTools.Action? = null
 
     /** A code we just handled; ignored until it has been out of view for a moment. */
     private var ignoredCode: String? = null
@@ -76,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         scanner = CameraScanner(this, ui.preview, ::aimBoxInPreview, ::onFrame)
         ui.modeQr.setOnClickListener { setMode(CameraScanner.Mode.QR) }
         ui.modeIsic.setOnClickListener { setMode(CameraScanner.Mode.TEXT) }
+        ui.menuBtn.setOnClickListener { showMenu() }
         showModeButtons()
 
         ui.nfcBanner.setOnClickListener { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
@@ -85,7 +89,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when (state) {
                     State.SCANNING -> finish()
-                    State.WRITING -> Unit
+                    State.WRITING, State.TOOL_BUSY -> Unit
                     else -> backToScanning()
                 }
             }
@@ -292,12 +296,25 @@ class MainActivity : AppCompatActivity() {
 
     /** NFC reader thread. */
     private fun onTag(tag: Tag) {
-        val url: String
+        var url: String? = null
+        var tool: NfcTools.Action? = null
         synchronized(this) {
-            if (state != State.WAITING_CARD) return
-            url = pendingUrl ?: return
-            state = State.WRITING
+            if (state == State.TOOL) {
+                tool = toolAction ?: return
+                state = State.TOOL_BUSY
+            } else {
+                if (state != State.WAITING_CARD) return
+                url = pendingUrl ?: return
+                state = State.WRITING
+            }
         }
+        tool?.let { runTool(it, tag); return }
+        val link = url ?: return
+        writeLink(link, tag)
+    }
+
+    /** NFC reader thread. */
+    private fun writeLink(url: String, tag: Tag) {
         main.post { showPanel("⏳", "Writing…", url, "Keep the card still", null, null) }
 
         when (val result = NfcWriter.write(tag, url)) {
@@ -324,7 +341,65 @@ class MainActivity : AppCompatActivity() {
             secondary = "Cancel" to { backToScanning() })
     }
 
+    // ---------- Menu tools: read / erase / format (like NFC Tools) ----------
+
+    private fun showMenu() {
+        val popup = PopupMenu(this, ui.menuBtn)
+        NfcTools.Action.entries.forEachIndexed { i, a -> popup.menu.add(0, i, i, a.title) }
+        popup.setOnMenuItemClickListener { item ->
+            startTool(NfcTools.Action.entries[item.itemId])
+            true
+        }
+        popup.show()
+    }
+
+    private fun startTool(action: NfcTools.Action) {
+        toolAction = action
+        pendingUrl = null
+        state = State.TOOL
+        scanner.stop()
+        holdNfc()
+        main.postDelayed({ if (state == State.TOOL) holdNfc() }, 400)
+        val detail = if (action == NfcTools.Action.READ) "Hold the card flat on the back of the phone"
+        else "Everything on the card will be deleted. Hold it still until it's done."
+        showPanel("📶", action.prompt, "", detail, null, "Cancel" to { backToScanning() })
+    }
+
+    /** NFC reader thread (called from onTag). */
+    private fun runTool(action: NfcTools.Action, tag: Tag) {
+        main.post { showPanel("⏳", "${action.title}…", "", "Keep the card still", null, null) }
+        try {
+            val text = NfcTools.run(action, tag)
+            main.post { onToolDone(action, text) }
+        } catch (e: Exception) {
+            val reason = when (e) {
+                is android.nfc.TagLostException -> "The card moved away too soon. Hold it still and try again."
+                else -> e.message ?: e.javaClass.simpleName
+            }
+            main.post { onToolFailed(action, reason) }
+        }
+    }
+
+    private fun onToolDone(action: NfcTools.Action, text: String) {
+        state = State.TOOL_DONE
+        feedback.success()
+        val again = (if (action == NfcTools.Action.READ) "Read another" else "Another card") to { startTool(action) }
+        if (action == NfcTools.Action.READ) {
+            showPanel("💳", action.done, "", "", again, "Close" to { backToScanning() }, info = text)
+        } else {
+            showPanel("✅", action.done, "", text, again, "Close" to { backToScanning() })
+        }
+    }
+
+    private fun onToolFailed(action: NfcTools.Action, reason: String) {
+        state = State.TOOL_DONE
+        feedback.error()
+        showPanel("❌", "${action.title} failed", "", reason,
+            "Retry" to { startTool(action) }, "Close" to { backToScanning() })
+    }
+
     private fun backToScanning() {
+        toolAction = null
         pendingUrl = null
         ui.panel.visibility = View.GONE
         state = State.SCANNING
@@ -341,12 +416,17 @@ class MainActivity : AppCompatActivity() {
         detail: String,
         primary: Pair<String, () -> Unit>?,
         secondary: Pair<String, () -> Unit>?,
+        info: String? = null,
     ) {
         ui.panel.setBackgroundColor(0xF2101418.toInt())
         ui.panel.visibility = View.VISIBLE
         ui.panelIcon.text = icon
         ui.panelTitle.text = title
         ui.panelUrl.text = url
+        ui.panelUrl.visibility = if (url.isEmpty()) View.GONE else View.VISIBLE
+        ui.panelInfo.text = info ?: ""
+        ui.panelInfoScroll.visibility = if (info == null) View.GONE else View.VISIBLE
+        ui.panelInfoScroll.scrollTo(0, 0)
         ui.panelDetail.text = detail
         ui.panelDetail.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
         bindButton(ui.primaryBtn, primary)

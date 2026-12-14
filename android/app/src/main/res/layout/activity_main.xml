@@ -18,19 +18,40 @@
         android:layout_gravity="center"
         android:background="@drawable/frame" />
 
-    <!-- Instruction line at the top -->
-    <TextView
-        android:id="@+id/status"
+    <!-- Top: instruction line and the menu button -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:layout_margin="16dp"
-        android:background="@drawable/pill"
-        android:gravity="center"
-        android:padding="14dp"
-        android:text="Point the camera at a QR code"
-        android:textColor="#FFFFFF"
-        android:textSize="17sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:background="@drawable/pill"
+            android:gravity="center"
+            android:padding="14dp"
+            android:text="Point the camera at a QR code"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp" />
+
+        <TextView
+            android:id="@+id/menuBtn"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/pill"
+            android:contentDescription="Menu"
+            android:gravity="center"
+            android:text="⋮"
+            android:textColor="#FFFFFF"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
     <!-- Mode switch at the bottom: QR code or ISIC card number -->
     <LinearLayout
@@ -127,6 +148,28 @@
             android:gravity="center"
             android:textColor="#BBBBBB"
             android:textSize="15sp" />
+
+        <!-- Card details from "Read card" (shown only then) -->
+        <ScrollView
+            android:id="@+id/panelInfoScroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_weight="1"
+            android:background="#22FFFFFF"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/panelInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:lineSpacingExtra="4dp"
+                android:textColor="#FFFFFF"
+                android:textIsSelectable="true"
+                android:textSize="14sp" />
+        </ScrollView>
 
         <Button
             android:id="@+id/primaryBtn"
