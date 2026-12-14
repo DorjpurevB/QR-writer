@@ -5,3 +5,5 @@ _templates/
 _tools/
 *.md
 handover/
+android/
+.github/
