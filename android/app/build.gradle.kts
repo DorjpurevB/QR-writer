@@ -16,6 +16,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        // Phones only (no emulators): keeps the APK smaller.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -69,5 +71,6 @@ dependencies {
     implementation("androidx.camera:camera-mlkit-vision:$camerax")
     // Bundled model: works offline, no Google Play download on first run.
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
-    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // OCR model comes from Google Play services (downloaded once), so it adds almost nothing to the APK.
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
 }
