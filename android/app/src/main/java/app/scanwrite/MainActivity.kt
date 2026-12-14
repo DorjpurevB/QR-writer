@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.RectF
 import android.net.Uri
 import android.nfc.NfcAdapter
 import android.nfc.Tag
@@ -26,13 +27,13 @@ import app.scanwrite.databinding.ActivityMainBinding
 /**
  * One screen: scan a QR code, tap the card, the link is written, back to the camera.
  *
- * States: SCANNING -> (CONFIRM) -> WAITING_CARD -> WRITING -> WRITTEN -> SCANNING
- *                                                        \-> FAILED -> Retry / Cancel
- * PAUSED = camera turned off with the Camera button.
+ * States: SCANNING -> WAITING_CARD -> WRITING -> WRITTEN -> SCANNING
+ *                                           \-> FAILED -> Retry / Cancel
+ * Only QR codes inside the on-screen box are scanned.
  */
 class MainActivity : AppCompatActivity() {
 
-    enum class State { SCANNING, PAUSED, CONFIRM, WAITING_CARD, WRITING, WRITTEN, FAILED }
+    enum class State { SCANNING, WAITING_CARD, WRITING, WRITTEN, FAILED }
 
     private lateinit var ui: ActivityMainBinding
     private lateinit var prefs: Prefs
@@ -48,8 +49,6 @@ class MainActivity : AppCompatActivity() {
     private var ignoredCode: String? = null
     private var ignoredLastSeen = 0L
     private var lastWarnedText: String? = null
-
-    private val zoomSteps = floatArrayOf(1f, 2f, 3f)
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showStatus("Camera permission is needed. Tap here to allow it.")
@@ -70,22 +69,15 @@ class MainActivity : AppCompatActivity() {
         prefs = Prefs(this)
         feedback = Feedback(this)
         nfc = NfcAdapter.getDefaultAdapter(this)
-        scanner = QrScanner(this, ui.preview, ::onFrame)
+        scanner = QrScanner(this, ui.preview, ::aimBoxInPreview, ::onFrame)
 
-        ui.confirmFirst.isChecked = prefs.confirmFirst
-        ui.confirmFirst.setOnCheckedChangeListener { _, on -> prefs.confirmFirst = on }
-        ui.cameraBtn.setOnClickListener { toggleCamera() }
-        ui.lensBtn.setOnClickListener { nextLens() }
-        ui.zoomBtn.setOnClickListener { nextZoom() }
         ui.nfcBanner.setOnClickListener { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
         ui.status.setOnClickListener { if (!hasCameraPermission()) requestCameraOrOpenSettings() }
-        updateCount()
-        updateCameraButtons()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when (state) {
-                    State.SCANNING, State.PAUSED -> finish()
+                    State.SCANNING -> finish()
                     State.WRITING -> Unit
                     else -> backToScanning()
                 }
@@ -174,7 +166,7 @@ class MainActivity : AppCompatActivity() {
             askCamera.launch(Manifest.permission.CAMERA)
             return
         }
-        scanner.start(prefs.lensIndex, prefs.zoom)
+        scanner.start()
         ui.aim.visibility = View.VISIBLE
         showStatus("Point the camera at a QR code")
     }
@@ -187,40 +179,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleCamera() {
-        if (state == State.PAUSED) {
-            state = State.SCANNING
-            startCamera()
-        } else if (state == State.SCANNING) {
-            state = State.PAUSED
-            scanner.stop()
-            ui.aim.visibility = View.INVISIBLE
-            showStatus("Camera is off")
-        }
-        updateCameraButtons()
+    /** The aim box, in the camera preview's coordinates. */
+    private fun aimBoxInPreview(): RectF? {
+        val aim = ui.aim
+        if (aim.width == 0) return null
+        val x = aim.left - ui.preview.left.toFloat()
+        val y = aim.top - ui.preview.top.toFloat()
+        return RectF(x, y, x + aim.width, y + aim.height)
     }
 
-    private fun nextLens() {
-        prefs.lensIndex = (prefs.lensIndex + 1) % scanner.backCameraCount.coerceAtLeast(1)
-        if (state == State.SCANNING) scanner.start(prefs.lensIndex, prefs.zoom)
-        updateCameraButtons()
-    }
-
-    private fun nextZoom() {
-        val i = zoomSteps.indexOfFirst { it == prefs.zoom }
-        prefs.zoom = zoomSteps[(i + 1) % zoomSteps.size]
-        scanner.setZoom(prefs.zoom)
-        updateCameraButtons()
-    }
-
-    private fun updateCameraButtons() {
-        ui.cameraBtn.text = if (state == State.PAUSED) "Camera on" else "Camera off"
-        ui.lensBtn.text = "Lens ${prefs.lensIndex + 1}"
-        ui.zoomBtn.text = "${prefs.zoom.toInt()}×"
-    }
-
-    /** Every analysed frame, with the QR texts in view. */
-    private fun onFrame(codes: List<String>) {
+    /** Every analysed frame: all QR texts in view, and those inside the aim box. */
+    private fun onFrame(codes: List<String>, inBox: List<String>) {
         val now = SystemClock.elapsedRealtime()
         val ignored = ignoredCode
         if (ignored != null) {
@@ -229,7 +198,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (state != State.SCANNING) return
 
-        val code = codes.firstOrNull { it != ignoredCode } ?: return
+        val code = inBox.firstOrNull { it != ignoredCode } ?: return
         val url = Links.fromQr(code)
         if (url == null) {
             if (code != lastWarnedText) {
@@ -242,19 +211,10 @@ class MainActivity : AppCompatActivity() {
         }
         ignoredCode = code
         ignoredLastSeen = now
-        if (prefs.confirmFirst) showConfirm(url) else waitForCard(url)
+        waitForCard(url)
     }
 
     // ---------- Write flow ----------
-
-    private fun showConfirm(url: String) {
-        state = State.CONFIRM
-        pendingUrl = url
-        scanner.stop()
-        showPanel("🔗", "Write this link?", url, "",
-            primary = "Write" to { waitForCard(url) },
-            secondary = "Skip" to { backToScanning() })
-    }
 
     private fun waitForCard(url: String) {
         pendingUrl = url
@@ -287,7 +247,6 @@ class MainActivity : AppCompatActivity() {
     private fun onWritten(url: String) {
         state = State.WRITTEN
         prefs.writtenCount += 1
-        updateCount()
         feedback.success()
         showPanel("✅", "Written", url, "", null, null)
         ui.panel.setBackgroundColor(0xF21B5E20.toInt())
@@ -307,7 +266,6 @@ class MainActivity : AppCompatActivity() {
         pendingUrl = null
         ui.panel.visibility = View.GONE
         state = State.SCANNING
-        updateCameraButtons()
         startCamera()
         main.postDelayed({ holdNfc() }, 400)
     }
@@ -346,10 +304,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showStatus(text: String) {
         ui.status.text = text
-    }
-
-    private fun updateCount() {
-        ui.count.text = "Written: ${prefs.writtenCount}"
     }
 
     private fun checkNfc() {

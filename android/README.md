@@ -13,13 +13,13 @@ New versions install over the old one (same signing key, higher version number).
 - Point at a QR code with a link. The screen says **Tap your card**: hold the card on the back of the phone.
 - Green **Written** = done; it vibrates, beeps, and goes back to the camera after 1.5 s.
 - **Write failed**: tap **Retry** and tap the card again, or **Cancel**.
-- Top bar: written counter, **Confirm first** (show the link before writing), **Camera off/on**, **Lens** (switch back camera), **Zoom** (1×/2×/3×). Tap the preview to focus.
+- Only a QR code inside the white box is scanned (its centre must be in the box). Tap the preview to focus, pinch to zoom.
 
 ## Code (app/src/main/java/app/scanwrite/)
 | File | What |
 |---|---|
 | `MainActivity.kt` | the screen and its states (scanning → tap card → writing → written / failed) |
-| `QrScanner.kt` | camera preview + QR decoding (CameraX + ML Kit, bundled model, works offline) |
+| `QrScanner.kt` | camera preview + QR decoding (CameraX controller + ML Kit, bundled model, works offline); positions come back in screen coordinates for the aim-box check |
 | `NfcWriter.kt` | writes the link as an NDEF URI record; formats blank cards; retries once; reads back to check; if that fails, falls back to `NtagFormatter` |
 | `NtagFormatter.kt` | "format memory, then write" for NTAG213/215/216 and Ultralight cards: rewrites the NDEF header and writes the link page by page, then reads it back |
 | `Links.kt` | decides whether QR text is a link |
