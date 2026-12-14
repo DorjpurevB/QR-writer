@@ -20,7 +20,8 @@ New versions install over the old one (same signing key, higher version number).
 |---|---|
 | `MainActivity.kt` | the screen and its states (scanning → tap card → writing → written / failed) |
 | `QrScanner.kt` | camera preview + QR decoding (CameraX + ML Kit, bundled model, works offline) |
-| `NfcWriter.kt` | writes the link as an NDEF URI record; formats blank cards; retries once; reads back to check |
+| `NfcWriter.kt` | writes the link as an NDEF URI record; formats blank cards; retries once; reads back to check; if that fails, falls back to `NtagFormatter` |
+| `NtagFormatter.kt` | "format memory, then write" for NTAG213/215/216 and Ultralight cards: rewrites the NDEF header and writes the link page by page, then reads it back |
 | `Links.kt` | decides whether QR text is a link |
 | `Prefs.kt` | remembered settings (add new ones here) |
 | `Feedback.kt` | vibrate and beep |

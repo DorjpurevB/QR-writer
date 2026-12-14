@@ -20,21 +20,38 @@ object NfcWriter {
         data class Failed(val reason: String) : Result()
     }
 
-    /** A problem that another attempt won't fix (locked card, too small, wrong type). */
-    private class Permanent(message: String) : Exception(message)
+    /** A problem retrying won't fix. [noFormat] = formatting won't fix it either (link too long). */
+    private class Permanent(message: String, val noFormat: Boolean = false) : Exception(message)
 
     fun write(tag: Tag, url: String): Result {
         val message = NdefMessage(arrayOf(NdefRecord.createUri(url)))
         var last: Exception? = null
-        // Some cards need a second go; retry once on an I/O error.
-        repeat(2) {
+
+        // 1. Normal NDEF write. Some cards need a second go, so retry once on an I/O error.
+        for (attempt in 1..2) {
             try {
                 writeOnce(tag, message)
                 return Result.Ok
             } catch (e: Permanent) {
-                return Result.Failed(e.message ?: "Write failed")
+                last = e
+                break
             } catch (e: Exception) {
                 last = e
+            }
+        }
+
+        // 2. Still failing: format the card's memory and write the link directly
+        //    (NTAG / Ultralight cards, like NFC Tools' "Format memory" then write).
+        if (NtagFormatter.canHandle(tag) && !(last is Permanent && (last as Permanent).noFormat)) {
+            for (attempt in 1..2) {
+                try {
+                    NtagFormatter.formatAndWrite(tag, message)
+                    return Result.Ok
+                } catch (e: Exception) {
+                    if (attempt == 2) {
+                        return Result.Failed(explain(last) + "\nFormatting didn't help either: " + (e.message ?: e.javaClass.simpleName))
+                    }
+                }
             }
         }
         return Result.Failed(explain(last))
@@ -48,7 +65,7 @@ object NfcWriter {
                 if (!it.isWritable) throw Permanent("This card is locked (read-only).")
                 val size = message.byteArrayLength
                 if (size > it.maxSize) {
-                    throw Permanent("The link is too long for this card ($size of ${it.maxSize} bytes).")
+                    throw Permanent("The link is too long for this card ($size of ${it.maxSize} bytes).", noFormat = true)
                 }
                 it.writeNdefMessage(message)
                 // Read back to make sure the card really holds the link.
@@ -73,6 +90,7 @@ object NfcWriter {
     }
 
     private fun explain(e: Exception?): String = when (e) {
+        is Permanent -> e.message ?: "Write failed"
         is TagLostException -> "The card moved away too soon. Hold it still on the phone and try again."
         is FormatException -> "The card's memory looks damaged or unformatted."
         is IOException -> "Couldn't write the card (${e.message ?: "I/O error"}). Try again."
