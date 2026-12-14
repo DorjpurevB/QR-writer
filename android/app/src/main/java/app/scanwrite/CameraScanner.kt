@@ -1,5 +1,6 @@
 package app.scanwrite
 
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Size
 import androidx.appcompat.app.AppCompatActivity
@@ -15,26 +16,38 @@ import androidx.core.content.ContextCompat
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 /**
- * Camera preview + continuous QR decoding (CameraX + ML Kit, on-device).
+ * Camera preview + continuous recognition (CameraX + ML Kit, on-device, offline).
  *
- * Barcode positions come back in [previewView] coordinates, so we can tell whether a code
- * sits inside the on-screen aim box. [onFrame] runs on the UI thread for every analysed frame
- * with all QR texts in view and the ones whose centre is inside [aimBox].
+ * Two modes: QR codes, or text (OCR) for the ISIC card number. Positions come back in
+ * [previewView] coordinates, so only things whose centre is inside [aimBox] count.
+ * [onFrame] runs on the UI thread for every analysed frame with everything recognised
+ * in view ([all]) and what is inside the box ([inBox]): QR texts, or lines of text.
  * Tap to focus and pinch to zoom come with the camera controller.
  */
-class QrScanner(
+class CameraScanner(
     private val activity: AppCompatActivity,
     private val previewView: PreviewView,
     private val aimBox: () -> RectF?,
-    private val onFrame: (all: List<String>, inBox: List<String>) -> Unit,
+    private val onFrame: (mode: Mode, all: List<String>, inBox: List<String>) -> Unit,
 ) {
-    private val scanner = BarcodeScanning.getClient(
+    enum class Mode { QR, TEXT }
+
+    private val qr = BarcodeScanning.getClient(
         BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
     )
+    private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val mainExecutor = ContextCompat.getMainExecutor(activity)
     private val controller = LifecycleCameraController(activity)
+
+    var mode = Mode.QR
+        set(value) {
+            field = value
+            setAnalyzer()
+        }
 
     var running = false
         private set
@@ -48,22 +61,34 @@ class QrScanner(
                 ResolutionStrategy(Size(1920, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
             ).build()
         controller.imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+        setAnalyzer()
+        previewView.controller = controller
+    }
+
+    private fun setAnalyzer() {
+        val current = mode
+        val detector = if (current == Mode.QR) qr else ocr
+        controller.clearImageAnalysisAnalyzer()
         controller.setImageAnalysisAnalyzer(
             mainExecutor,
-            MlKitAnalyzer(listOf(scanner), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED, mainExecutor) { result ->
-                if (running) {
-                    val codes = result.getValue(scanner).orEmpty()
+            MlKitAnalyzer(listOf(detector), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED, mainExecutor) { result ->
+                if (running && mode == current) {
+                    // pairs of (text, position on screen)
+                    val found: List<Pair<String, Rect?>> = if (current == Mode.QR) {
+                        result.getValue(qr).orEmpty().mapNotNull { b -> b.rawValue?.let { it to b.boundingBox } }
+                    } else {
+                        result.getValue(ocr)?.textBlocks.orEmpty()
+                            .flatMap { it.lines }
+                            .map { it.text to it.boundingBox }
+                    }
                     val box = aimBox()
-                    val all = codes.mapNotNull { it.rawValue }
-                    val inBox = codes.filter { code ->
-                        val r = code.boundingBox
+                    val inBox = found.filter { (_, r) ->
                         r != null && (box == null || box.contains(r.exactCenterX(), r.exactCenterY()))
-                    }.mapNotNull { it.rawValue }
-                    onFrame(all, inBox)
+                    }.map { it.first }
+                    onFrame(current, found.map { it.first }, inBox)
                 }
             }
         )
-        previewView.controller = controller
     }
 
     fun start() {
@@ -79,6 +104,7 @@ class QrScanner(
     fun close() {
         stop()
         controller.clearImageAnalysisAnalyzer()
-        scanner.close()
+        qr.close()
+        ocr.close()
     }
 }

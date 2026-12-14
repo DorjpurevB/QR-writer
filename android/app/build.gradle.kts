@@ -69,4 +69,5 @@ dependencies {
     implementation("androidx.camera:camera-mlkit-vision:$camerax")
     // Bundled model: works offline, no Google Play download on first run.
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

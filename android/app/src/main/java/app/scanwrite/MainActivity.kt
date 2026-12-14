@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.RectF
 import android.net.Uri
 import android.nfc.NfcAdapter
@@ -29,7 +30,8 @@ import app.scanwrite.databinding.ActivityMainBinding
  *
  * States: SCANNING -> WAITING_CARD -> WRITING -> WRITTEN -> SCANNING
  *                                           \-> FAILED -> Retry / Cancel
- * Only QR codes inside the on-screen box are scanned.
+ * Only things inside the on-screen box are scanned. Bottom buttons switch between
+ * QR codes and the ISIC card number (OCR).
  */
 class MainActivity : AppCompatActivity() {
 
@@ -38,7 +40,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var ui: ActivityMainBinding
     private lateinit var prefs: Prefs
     private lateinit var feedback: Feedback
-    private lateinit var scanner: QrScanner
+    private lateinit var scanner: CameraScanner
     private var nfc: NfcAdapter? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -49,6 +51,8 @@ class MainActivity : AppCompatActivity() {
     private var ignoredCode: String? = null
     private var ignoredLastSeen = 0L
     private var lastWarnedText: String? = null
+    /** ISIC number seen in the previous frame: a number must show up twice in a row to count. */
+    private var isicCandidate: String? = null
 
     private val askCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCamera() else showStatus("Camera permission is needed. Tap here to allow it.")
@@ -69,7 +73,10 @@ class MainActivity : AppCompatActivity() {
         prefs = Prefs(this)
         feedback = Feedback(this)
         nfc = NfcAdapter.getDefaultAdapter(this)
-        scanner = QrScanner(this, ui.preview, ::aimBoxInPreview, ::onFrame)
+        scanner = CameraScanner(this, ui.preview, ::aimBoxInPreview, ::onFrame)
+        ui.modeQr.setOnClickListener { setMode(CameraScanner.Mode.QR) }
+        ui.modeIsic.setOnClickListener { setMode(CameraScanner.Mode.TEXT) }
+        showModeButtons()
 
         ui.nfcBanner.setOnClickListener { startActivity(Intent(Settings.ACTION_NFC_SETTINGS)) }
         ui.status.setOnClickListener { if (!hasCameraPermission()) requestCameraOrOpenSettings() }
@@ -168,7 +175,7 @@ class MainActivity : AppCompatActivity() {
         }
         scanner.start()
         ui.aim.visibility = View.VISIBLE
-        showStatus("Point the camera at a QR code")
+        showStatus(idleText())
     }
 
     private fun requestCameraOrOpenSettings() {
@@ -179,6 +186,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Mode: QR code or ISIC number ----------
+
+    private fun setMode(mode: CameraScanner.Mode) {
+        if (scanner.mode == mode) return
+        scanner.mode = mode
+        ignoredCode = null
+        isicCandidate = null
+        lastWarnedText = null
+        showModeButtons()
+        if (state == State.SCANNING) showStatus(idleText())
+    }
+
+    private fun showModeButtons() {
+        val qr = scanner.mode == CameraScanner.Mode.QR
+        val on = ColorStateList.valueOf(0xFF1E88E5.toInt())
+        val off = ColorStateList.valueOf(0xFF424242.toInt())
+        ui.modeQr.backgroundTintList = if (qr) on else off
+        ui.modeIsic.backgroundTintList = if (qr) off else on
+        // Square box for QR codes, a wide strip for the card number line.
+        val d = resources.displayMetrics.density
+        val lp = ui.aim.layoutParams
+        lp.width = ((if (qr) 240 else 320) * d).toInt()
+        lp.height = ((if (qr) 240 else 90) * d).toInt()
+        ui.aim.layoutParams = lp
+    }
+
+    private fun idleText() =
+        if (scanner.mode == CameraScanner.Mode.QR) "Point the camera at a QR code"
+        else "Fit the ISIC card number inside the box"
+
     /** The aim box, in the camera preview's coordinates. */
     private fun aimBoxInPreview(): RectF? {
         val aim = ui.aim
@@ -188,8 +225,13 @@ class MainActivity : AppCompatActivity() {
         return RectF(x, y, x + aim.width, y + aim.height)
     }
 
-    /** Every analysed frame: all QR texts in view, and those inside the aim box. */
-    private fun onFrame(codes: List<String>, inBox: List<String>) {
+    /** Every analysed frame: everything recognised in view, and what is inside the aim box. */
+    private fun onFrame(mode: CameraScanner.Mode, all: List<String>, inBox: List<String>) {
+        if (mode == CameraScanner.Mode.TEXT) {
+            onIsicFrame(all.mapNotNull(Isic::findNumber), inBox.mapNotNull(Isic::findNumber))
+            return
+        }
+        val codes = all
         val now = SystemClock.elapsedRealtime()
         val ignored = ignoredCode
         if (ignored != null) {
@@ -205,13 +247,40 @@ class MainActivity : AppCompatActivity() {
                 lastWarnedText = code
                 feedback.tick()
                 showStatus("This QR code has no link:\n${code.take(80)}")
-                main.postDelayed({ if (state == State.SCANNING) showStatus("Point the camera at a QR code") }, 2500)
+                main.postDelayed({ if (state == State.SCANNING) showStatus(idleText()) }, 2500)
             }
             return
         }
         ignoredCode = code
         ignoredLastSeen = now
         waitForCard(url)
+    }
+
+    private fun onIsicFrame(numbers: List<String>, inBox: List<String>) {
+        val now = SystemClock.elapsedRealtime()
+        val ignored = ignoredCode
+        if (ignored != null) {
+            if (ignored in numbers) ignoredLastSeen = now
+            else if (now - ignoredLastSeen > 1000) ignoredCode = null
+        }
+        if (state != State.SCANNING) return
+
+        val number = inBox.firstOrNull { it != ignoredCode }
+        if (number == null || number != isicCandidate) {
+            isicCandidate = number // must be read the same way twice in a row
+            return
+        }
+        isicCandidate = null
+        ignoredCode = number
+        ignoredLastSeen = now
+        val link = Isic.linkFor(number)
+        if (link != null) {
+            waitForCard(link)
+        } else {
+            feedback.tick()
+            showStatus("ISIC number: ${Isic.format(number)}\n(link format not set up yet)")
+            main.postDelayed({ if (state == State.SCANNING) showStatus(idleText()) }, 4000)
+        }
     }
 
     // ---------- Write flow ----------
