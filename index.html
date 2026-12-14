@@ -7,75 +7,80 @@
 <title>Scan &amp; Write</title>
 <link rel="manifest" href="manifest.json">
 <style>
-  :root { --ok:#1db954; --warn:#f5a623; --err:#e5484d; --fg:#fff; --dim:rgba(255,255,255,.7); }
+  :root { --ok:#1db954; --warn:#f5a623; --err:#e5484d; --blue:#1e88e5; --fg:#fff; --dim:rgba(255,255,255,.7); }
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:#000; color:var(--fg);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
   video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; }
-  #frame { position:fixed; left:50%; top:42%; width:68vw; max-width:340px; aspect-ratio:1;
+  #frame { position:fixed; left:50%; top:46%; width:68vw; max-width:340px; aspect-ratio:1;
     transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.85); border-radius:20px;
     box-shadow:0 0 0 100vmax rgba(0,0,0,.35); pointer-events:none; transition:border-color .2s; }
-  #panel { position:fixed; left:0; right:0; bottom:0; padding:20px 20px calc(20px + env(safe-area-inset-bottom));
-    background:linear-gradient(transparent, rgba(0,0,0,.85) 30%); text-align:center; }
-  #status { font-size:22px; font-weight:600; margin:0 0 6px; }
-  #url { font-size:14px; color:var(--dim); word-break:break-all; min-height:1.2em; margin:0 0 14px; }
+  body.isic #frame { width:88vw; max-width:440px; aspect-ratio:3.6; border-radius:12px; }
+  #top { position:fixed; left:12px; right:12px; top:calc(12px + env(safe-area-inset-top));
+    display:flex; gap:8px; align-items:flex-start; z-index:5; }
+  #pill { flex:1; background:rgba(0,0,0,.6); border:1px solid rgba(255,255,255,.25); border-radius:18px;
+    padding:12px 14px; text-align:center; }
+  #status { font-size:18px; font-weight:600; margin:0; }
+  #url { font-size:13px; color:var(--dim); word-break:break-all; margin:4px 0 0; }
+  #url:empty { display:none; }
+  #menuBtn { width:48px; height:48px; margin:0; padding:0; font-size:24px; border-radius:16px;
+    background:rgba(0,0,0,.6); border:1px solid rgba(255,255,255,.25); color:#fff; }
+  #menu { position:fixed; right:12px; top:calc(66px + env(safe-area-inset-top)); z-index:6; background:#222;
+    border-radius:14px; padding:6px; min-width:210px; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  #menu button { display:block; width:100%; text-align:left; margin:2px 0; background:transparent; color:#fff; }
+  #menu .note { font-size:12px; color:var(--dim); padding:6px 12px 8px; margin:0; }
+  #modes { position:fixed; left:12px; right:12px; bottom:calc(14px + env(safe-area-inset-bottom));
+    display:flex; gap:12px; z-index:5; }
+  #modes button { flex:1; margin:0; padding:18px 10px; background:#424242; color:#fff; }
+  #modes button.on { background:var(--blue); }
   button { font:inherit; font-size:17px; font-weight:600; border:0; border-radius:14px;
     padding:14px 22px; margin:4px; background:#fff; color:#000; }
   button.secondary { background:rgba(255,255,255,.18); color:#fff; }
   .hidden { display:none !important; }
-  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
+  #overlay { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; z-index:10;
     justify-content:center; text-align:center; padding:28px; background:rgba(0,0,0,.82); }
   #overlay h1 { font-size:26px; margin:0 0 10px; }
   #overlay p { color:var(--dim); max-width:420px; line-height:1.45; }
-  #tap { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center;
-    justify-content:center; text-align:center; background:rgba(0,0,0,.78); pointer-events:none; }
-  #tap .ring { width:150px; height:150px; border-radius:50%; border:6px solid #fff;
+  #tap { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; z-index:8;
+    justify-content:center; text-align:center; background:rgba(0,0,0,.9); pointer-events:none; padding:20px; }
+  #tap .ring { width:150px; height:150px; border-radius:50%; border:6px solid #fff; flex:none;
     animation:pulse 1.2s ease-in-out infinite; display:flex; align-items:center; justify-content:center; font-size:56px; }
   @keyframes pulse { 0%,100% { transform:scale(.92); opacity:.7 } 50% { transform:scale(1.05); opacity:1 } }
+  #info { pointer-events:auto; user-select:text; text-align:left; white-space:pre-wrap; word-break:break-all;
+    font:14px/1.6 ui-monospace, monospace; background:rgba(255,255,255,.08); border-radius:12px;
+    padding:12px 14px; margin:18px 0 0; width:100%; max-width:520px; max-height:45vh; overflow:auto; }
   body.writing #frame { border-color:var(--warn); }
-  body.paused #frame { display:none; }
   body.arming #tap { pointer-events:auto; cursor:pointer; }
   body.arming #tap .ring { animation:none; border-style:dashed; }
-  body.ok #tap { background:rgba(29,185,84,.88); }
-  body.ok #tap .ring { animation:none; border-color:#fff; }
-  body.err #tap { background:rgba(229,72,77,.85); }
-  #settings { position:fixed; top:calc(12px + env(safe-area-inset-top)); right:12px; display:flex; gap:8px; }
-  #settings label { background:rgba(0,0,0,.55); padding:8px 12px; border-radius:12px; font-size:14px;
-    display:flex; align-items:center; gap:8px; }
-  #count { position:fixed; top:calc(12px + env(safe-area-inset-top)); left:12px; background:rgba(0,0,0,.55);
-    padding:8px 12px; border-radius:12px; font-size:14px; }
+  body.ok #tap { background:rgba(29,185,84,.92); }
+  body.ok #tap .ring, body.result #tap .ring { animation:none; }
+  body.err #tap { background:rgba(229,72,77,.9); }
 </style>
 </head>
 <body>
 <video id="video" playsinline muted></video>
 <div id="frame"></div>
-<div id="count">Written: <span id="n">0</span></div>
-<button id="refreshBtn" class="secondary" style="position:fixed;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:20;font-size:15px;padding:8px 16px;margin:0;background:rgba(0,0,0,.6)">↻ Refresh</button>
-<div id="camBtns" style="position:fixed;top:calc(60px + env(safe-area-inset-top));right:12px;display:flex;gap:8px">
-  <button id="zoomBtn" class="secondary hidden" style="font-size:15px;padding:8px 14px">1×</button>
-  <button id="camBtn" class="secondary" style="font-size:15px;padding:8px 14px">Camera off</button>
-  <button id="lensBtn" class="secondary" style="font-size:15px;padding:8px 14px">Lens</button>
+
+<div id="top">
+  <div id="pill"><p id="status">Point the camera at a QR code</p><p id="url"></p></div>
+  <button id="menuBtn" aria-label="Menu">⋮</button>
 </div>
-<div id="settings">
-  <label><input type="checkbox" id="confirmToggle"> Confirm first</label>
+<div id="menu" class="hidden">
+  <button id="readBtn">Read card</button>
+  <button id="eraseBtn">Erase card</button>
+  <p class="note">Format memory is only in the Android app (browsers can't do it).</p>
 </div>
 
-<div id="panel">
-  <p id="status">Point at a QR code</p>
-  <p id="url"></p>
-  <div id="confirmBtns" class="hidden">
-    <button id="writeBtn">Write to card</button>
-    <button id="skipBtn" class="secondary">Skip</button>
-  </div>
-  <div id="cancelBtns" class="hidden">
-    <button id="cancelBtn" class="secondary">Cancel</button>
-  </div>
+<div id="modes">
+  <button id="modeQr">QR code</button>
+  <button id="modeIsic">ISIC number</button>
 </div>
 
 <div id="tap" class="hidden">
   <div class="ring" id="tapIcon">📶</div>
   <p id="tapText" style="font-size:22px;font-weight:600;margin:22px 20px 0">Tap your card</p>
-  <p id="diag" style="font-size:14px;opacity:.8;margin:12px 24px 0;min-height:1.2em"></p>
+  <p id="diag" style="font-size:14px;opacity:.85;margin:12px 24px 0;min-height:1.2em;word-break:break-all"></p>
+  <div id="info" class="hidden"></div>
   <div id="nudgeBtns" class="hidden" style="margin-top:28px;pointer-events:auto">
     <button id="cancelWriteBtn" class="secondary">Cancel</button>
   </div>
@@ -83,11 +88,15 @@
     <button id="retryBtn" style="font-size:22px;padding:18px 44px">Retry</button><br>
     <button id="giveUpBtn" class="secondary">Cancel</button>
   </div>
+  <div id="resultBtns" class="hidden" style="margin-top:22px;pointer-events:auto">
+    <button id="againBtn">Read another</button>
+    <button id="closeBtn" class="secondary">Close</button>
+  </div>
 </div>
 
 <div id="overlay">
   <h1>Scan &amp; Write</h1>
-  <p>Scan a QR code, then tap an NFC card to write its link. It goes straight back to scanning for the next one.</p>
+  <p>Scan a QR code or an ISIC card number, then tap an NFC card to write the link. It goes straight back to scanning for the next one.</p>
   <button id="startBtn">Start</button>
   <p id="startErr" style="color:#ff8a8a"></p>
 </div>
@@ -99,23 +108,19 @@
   const $ = id => document.getElementById(id);
   const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
   const statusEl = $('status'), urlEl = $('url');
-  const confirmToggle = $('confirmToggle');
-
-  confirmToggle.checked = localStorage.getItem('confirmFirst') === '1';
-  confirmToggle.onchange = () => localStorage.setItem('confirmFirst', confirmToggle.checked ? '1' : '0');
-
-  let count = Number(localStorage.getItem('writtenCount') || 0);
-  $('n').textContent = count;
 
   let detector = null;      // BarcodeDetector, if the browser has it
-  let jsQR = null;          // fallback decoder
-  let state = 'idle';       // idle | scanning | confirm | writing
-  
-  // Chrome on the owner's phone (Galaxy S23+) completes only one NFC write per page
-  // load. So after every card the page reloads itself, and comes back straight to the
-  // camera (or straight to "Tap your card" for a Retry). sessionStorage carries that over.
+  let jsQR = null;          // fallback QR decoder
+  let ocr = null;           // Tesseract worker for the ISIC number, loaded on first use
+  let state = 'idle';       // idle | scanning | handoff | writing | tool
+  let mode = localStorage.getItem('mode') === 'isic' ? 'isic' : 'qr';
+
+  // Chrome on the owner's phone (Galaxy S23+) can't use NFC on a page that has used the
+  // camera, and completes only one NFC action per page load. So every card action (write,
+  // read, erase) happens on a fresh page that never starts the camera, then the page reloads
+  // back to the camera. sessionStorage carries that over.
   // 'swRunning' stays set for the whole tab session (any reload skips the Start screen);
-  // the one-off hand-over ('sw': pendingUrl / lastUrl) is read once.
+  // the one-off hand-over ('sw': pendingUrl / lastUrl / tool) is read once.
   const saved = Object.assign(JSON.parse(sessionStorage.getItem('sw') || '{}'),
     { running: sessionStorage.getItem('swRunning') === '1' });
   sessionStorage.removeItem('sw');
@@ -126,10 +131,11 @@
     sessionStorage.setItem('sw', JSON.stringify(next || {}));
     location.reload();
   }
-  // The link just written stays ignored while its QR code is still in view.
-  let lastWritten = { url: saved.lastUrl || null, seen: saved.lastUrl ? Date.now() + 1200 : 0 };
+  // What was just written stays ignored while it is still in view.
+  let lastWritten = { key: saved.lastKey || null, seen: saved.lastKey ? Date.now() + 1200 : 0 };
   let wakeLock = null;
 
+  function idleText() { return mode === 'qr' ? 'Point the camera at a QR code' : 'Fit the ISIC card number inside the box'; }
   function setStatus(text, url = '') { statusEl.textContent = text; urlEl.textContent = url; }
   function show(id, on) { $(id).classList.toggle('hidden', !on); }
 
@@ -150,104 +156,196 @@
     return null;
   }
 
-  async function loadFallbackDecoder() {
-    if (jsQR) return;
-    await new Promise((res, rej) => {
+  // ISIC number: one letter, 12 digits, one letter (e.g. S976000000635H).
+  function findIsic(text) {
+    const compact = (text || '').toUpperCase().replace(/[\s.\-]/g, '');
+    const m = compact.match(/[A-Z][0-9O]{12}[A-Z]/);
+    if (!m) return null;
+    const v = m[0];
+    return v[0] + v.slice(1, 13).replace(/O/g, '0') + v[13];
+  }
+  const isicLink = n => 'https://membro.mn/isic/' + n;
+
+  // ---------- Mode: QR code or ISIC number ----------
+
+  function setMode(m) {
+    mode = m; localStorage.setItem('mode', m);
+    document.body.classList.toggle('isic', m === 'isic');
+    $('modeQr').classList.toggle('on', m === 'qr');
+    $('modeIsic').classList.toggle('on', m === 'isic');
+    isicCandidate = null;
+    if (state === 'scanning') setStatus(idleText());
+    if (m === 'isic' && state === 'scanning') loadOcr().catch(e => setStatus('Text reader did not load: ' + (e.message || e)));
+  }
+  $('modeQr').onclick = () => setMode('qr');
+  $('modeIsic').onclick = () => setMode('isic');
+
+  // ---------- Decoders ----------
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
-      s.onload = res; s.onerror = () => rej(new Error('Could not load the QR decoder. Check your connection.'));
+      s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src.split('/')[4] + '. Check your connection.'));
       document.head.appendChild(s);
     });
-    jsQR = window.jsQR;
   }
 
   async function initDecoder() {
+    if (detector || jsQR) return;
     if ('BarcodeDetector' in window) {
       try {
         const formats = await BarcodeDetector.getSupportedFormats();
         if (formats.includes('qr_code')) { detector = new BarcodeDetector({ formats: ['qr_code'] }); return; }
       } catch (_) {}
     }
-    await loadFallbackDecoder();
+    if (!window.jsQR) await loadScript('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js');
+    jsQR = window.jsQR;
   }
 
-  async function decodeFrame() {
-    if (video.readyState < 2) return null;
+  let ocrLoading = null;
+  function loadOcr() {
+    if (ocr) return Promise.resolve(ocr);
+    if (!ocrLoading) ocrLoading = (async () => {
+      setStatus('Loading the text reader…');
+      if (!window.Tesseract) await loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+      const w = await Tesseract.createWorker('eng');
+      await w.setParameters({ tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ', tessedit_pageseg_mode: '7' });
+      ocr = w;
+      if (state === 'scanning') setStatus(idleText());
+      return w;
+    })().catch(e => { ocrLoading = null; throw e; });
+    return ocrLoading;
+  }
+
+  // The on-screen box, in the video's own pixels (the video is shown with object-fit: cover).
+  function boxInVideo() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    const vr = video.getBoundingClientRect(), fr = $('frame').getBoundingClientRect();
+    const scale = Math.max(vr.width / vw, vr.height / vh);
+    const left = vr.left + (vr.width - vw * scale) / 2, top = vr.top + (vr.height - vh * scale) / 2;
+    return { x: (fr.left - left) / scale, y: (fr.top - top) / scale, w: fr.width / scale, h: fr.height / scale };
+  }
+  const inBox = (b, x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+
+  // Draws the box area of the video into the canvas (max width px) and returns its size.
+  function cropToCanvas(b, maxW) {
+    const s = Math.min(1, maxW / b.w);
+    canvas.width = Math.max(1, Math.round(b.w * s)); canvas.height = Math.max(1, Math.round(b.h * s));
+    ctx.drawImage(video, b.x, b.y, b.w, b.h, 0, 0, canvas.width, canvas.height);
+  }
+
+  // QR codes whose centre is inside the box. Returns { all: [...texts in view], inBox: [...] }.
+  async function readQr() {
+    const b = boxInVideo(); if (!b) return { all: [], inBox: [] };
     if (detector) {
       const codes = await detector.detect(video);
-      return codes.length ? codes[0].rawValue : null;
+      const all = codes.map(c => c.rawValue);
+      const inside = codes.filter(c => { const r = c.boundingBox;
+        return !r || inBox(b, r.x + r.width / 2, r.y + r.height / 2); }).map(c => c.rawValue);
+      return { all, inBox: inside };
     }
-    const w = video.videoWidth, h = video.videoHeight;
-    const scale = Math.min(1, 640 / Math.max(w, h));
-    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    cropToCanvas(b, 640);   // fallback decoder only ever sees the box
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-    return code ? code.data : null;
+    return code ? { all: [code.data], inBox: [code.data] } : { all: [], inBox: [] };
   }
 
+  async function readIsic() {
+    if (!ocr) { loadOcr().catch(() => {}); return null; }
+    const b = boxInVideo(); if (!b) return null;
+    cropToCanvas(b, 900);
+    const { data } = await ocr.recognize(canvas);
+    return findIsic(data && data.text);
+  }
+
+  // ---------- Scan loop ----------
+
+  let isicCandidate = null;
   async function scanLoop() {
-    if (state === 'scanning') {
+    if (state === 'scanning' && video.readyState >= 2) {
       try {
-        const text = await decodeFrame();
-        if (text && state === 'scanning') onCode(text);
+        if (mode === 'qr') {
+          const { all, inBox: inside } = await readQr();
+          if (state === 'scanning' && mode === 'qr') onQrFrame(all, inside);
+        } else {
+          const n = await readIsic();
+          if (state === 'scanning' && mode === 'isic') onIsicFrame(n);
+        }
       } catch (_) {}
     }
-    setTimeout(() => requestAnimationFrame(scanLoop), 120);
+    setTimeout(() => requestAnimationFrame(scanLoop), mode === 'qr' ? 120 : 250);
   }
 
-  let warnTimer = null;
-  function onCode(text) {
+  // Ignore what was just written while it stays in view; forget it once it's gone 1.5 s.
+  function stillIgnored(key, seenNow) {
+    if (!lastWritten.key || key !== lastWritten.key) return false;
+    if (Date.now() - lastWritten.seen < 1500) { if (seenNow) lastWritten.seen = Date.now(); return true; }
+    return false;
+  }
+
+  let warnTimer = null, lastWarned = null;
+  function onQrFrame(all, inside) {
+    all.forEach(t => stillIgnored(normalizeUrl(t) || t, true));
+    const text = inside.find(t => !stillIgnored(normalizeUrl(t) || t, false));
+    if (!text) return;
     const url = normalizeUrl(text);
     if (!url) {
+      if (text === lastWarned) return;
+      lastWarned = text;
       setStatus('That QR code has no link', text.slice(0, 120));
       clearTimeout(warnTimer);
-      warnTimer = setTimeout(() => { if (state === 'scanning') setStatus('Point at a QR code'); }, 1800);
+      warnTimer = setTimeout(() => { lastWarned = null; if (state === 'scanning') setStatus(idleText()); }, 2500);
       return;
     }
-    // Don't re-write the same link while that QR code is still in view.
-    // It must leave the camera for 1.5 s before it can be written again.
-    if (url === lastWritten.url && Date.now() - lastWritten.seen < 1500) { lastWritten.seen = Date.now(); return; }
+    found(url, url);
+  }
+
+  function onIsicFrame(n) {
+    if (n) stillIgnored(n, true);
+    if (!n || stillIgnored(n, false)) { isicCandidate = null; return; }
+    if (n !== isicCandidate) { isicCandidate = n; return; }   // must read the same twice in a row
+    isicCandidate = null;
+    found(isicLink(n), n);
+  }
+
+  function found(url, key) {
     if (navigator.vibrate) navigator.vibrate(40);
     beep(1200, 60);
-    if (confirmToggle.checked) {
-      state = 'confirm';
-      setStatus('Write this link?', url);
-      show('confirmBtns', true);
-      $('writeBtn').onclick = () => { show('confirmBtns', false); writeUrl(url); };
-      $('skipBtn').onclick = () => { show('confirmBtns', false); backToScanning(); };
-    } else {
-      writeUrl(url);
-    }
+    writeUrl(url, key);
   }
 
   // A scanned link is written on a fresh page with the camera never started, which is
   // the setup that writes reliably on the owner's phone (same as nfc-test.html).
-  function writeUrl(url) { state = 'handoff'; stopCamera(); setTimeout(() => reloadInto({ pendingUrl: url }), 250); }
+  function writeUrl(url, key) { state = 'handoff'; stopCamera(); setTimeout(() => reloadInto({ pendingUrl: url, key }), 250); }
 
-  // On the owner's phone Chrome only listens for NFC when the write starts from a tap
+  // ---------- Write (fresh page) ----------
+
+  // On the owner's phone Chrome only listens for NFC when the action starts from a tap
   // on the screen, so the whole "Tap the screen" overlay is the button.
-  function startWriting(url) {
-    state = 'writing';
-    document.body.className = 'writing arming';
+  let nfcCtl = null, pendingUrl = null, pendingKey = null, tool = null;
+  function armTap(text, diag) {
+    document.body.classList.add('writing', 'arming');
+    $('tapIcon').textContent = '👆'; $('tapText').textContent = text; $('diag').textContent = diag || '';
+    show('tap', true); show('info', false);
+    show('retryBtns', false); show('resultBtns', false); show('nudgeBtns', true);
+  }
+  function startWriting(url, key) {
+    state = 'writing'; pendingUrl = url; pendingKey = key || url;
     setStatus('Tap the screen, then tap your card', url);
-    $('tapIcon').textContent = '👆'; $('tapText').textContent = 'Tap the screen to write';
-    show('tap', true); show('cancelBtns', false);
-    show('retryBtns', false); show('nudgeBtns', true); $('diag').textContent = url;
-    pendingUrl = url;
+    armTap('Tap the screen to write', url);
   }
   $('tap').onclick = e => {
-    if (state !== 'writing' || e.target.closest('button')) return;
-    document.body.className = 'writing';
+    if (!document.body.classList.contains('arming') || e.target.closest('button')) return;
+    document.body.classList.remove('arming');
     $('tapIcon').textContent = '📶'; $('tapText').textContent = 'Now tap your card';
-    setStatus('Hold the card to the back of the phone', pendingUrl);
-    doWrite();
+    setStatus('Hold the card to the back of the phone', pendingUrl || '');
+    if (state === 'writing') doWrite(); else if (state === 'tool') doTool();
   };
   $('cancelWriteBtn').onclick = () => reloadInto({});
 
-  // Each attempt is a fresh reader that waits for a card and writes the pending
-  // link to it. This is what worked on the owner's phone from the test page.
-  let nfcCtl = null, pendingUrl = null;
+  // Each attempt is a fresh writer that waits for a card. This is what worked on the
+  // owner's phone from the test page.
   async function doWrite() {
     const url = pendingUrl;
     if (!url || state !== 'writing') return;
@@ -256,53 +354,123 @@
     try {
       await new NDEFReader().write({ records: [{ recordType: 'url', data: url }] }, { signal: ctl.signal, overwrite: true });
       if (ctl !== nfcCtl) return;
-      onWritten(url);
+      onDone('Written', url, { lastKey: pendingKey });
     } catch (e) {
       if (ctl !== nfcCtl || e.name === 'AbortError') return;
-      onWriteFailed(url, e);
+      onFailed('Write failed', url, e, { pendingUrl: url, key: pendingKey });
     }
   }
-  function stopNfc() { if (nfcCtl) { nfcCtl.abort(); nfcCtl = null; } }
 
-  function onWritten(url) {
-    if (state !== 'writing') return;
-    pendingUrl = null; nfcCtl = null;
-    count++; localStorage.setItem('writtenCount', count); $('n').textContent = count;
-    lastWritten = { url, seen: Date.now() + 1200 };
-    document.body.className = 'ok';
-    $('tapIcon').textContent = '✓'; $('tapText').textContent = 'Written'; $('diag').textContent = '';
-    setStatus('Written ✓', url);
-    show('cancelBtns', false); show('nudgeBtns', false);
+  function onDone(title, url, next) {
+    nfcCtl = null;
+    document.body.className = 'ok' + (mode === 'isic' ? ' isic' : '');
+    $('tapIcon').textContent = '✓'; $('tapText').textContent = title; $('diag').textContent = url || '';
+    setStatus(title + ' ✓', url || '');
+    show('nudgeBtns', false);
     if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
     beep(1500, 150);
     // Keep Chrome holding NFC for a moment so the card still on the phone isn't
     // re-read (or grabbed by Android's "Choose an action" popup), then reload:
-    // fresh page, link cleared, camera back on.
+    // fresh page, camera back on.
     try { new NDEFReader().scan().catch(() => {}); } catch (_) {}
-    setTimeout(() => reloadInto({ lastUrl: url }), 1500);
+    setTimeout(() => reloadInto(next || {}), 1500);
   }
 
-  function onWriteFailed(url, e) {
-    if (state !== 'writing') return;
+  function nfcMessage(e) {
+    return e.name === 'NotAllowedError' ? 'NFC needs a tap to start. Tap Retry, then tap the card.'
+      : e.name === 'NotSupportedError' ? 'This card cannot be used here (it may be locked or not NDEF).'
+      : e.name === 'NotReadableError' ? 'NFC is off. Turn on NFC in your phone settings.'
+      : 'It did not work. Hold the card still and try again.';
+  }
+  function onFailed(title, url, e, retryState) {
     nfcCtl = null;
-    document.body.className = 'err';
+    document.body.className = 'err' + (mode === 'isic' ? ' isic' : '');
     $('tapIcon').textContent = '!';
-    const msg = e.name === 'NotAllowedError' ? 'NFC needs a tap to start. Tap Retry, then tap the card.'
-              : e.name === 'NotSupportedError' ? 'This card cannot be written (it may be locked or not NDEF).'
-              : e.name === 'NotReadableError' ? 'NFC is off. Turn on NFC in your phone settings.'
-              : 'Write failed. Hold the card still and try again.';
-    $('tapText').textContent = msg; $('diag').textContent = e.name + ': ' + e.message; setStatus('Write failed', url);
-    show('cancelBtns', false); show('nudgeBtns', false); show('retryBtns', true);
-    $('retryBtn').onclick = () => reloadInto({ pendingUrl: url });   // fresh page, then tap the screen again
+    $('tapText').textContent = nfcMessage(e); $('diag').textContent = e.name + ': ' + e.message; setStatus(title, url || '');
+    show('nudgeBtns', false); show('retryBtns', true);
+    $('retryBtn').onclick = () => reloadInto(retryState);   // fresh page, then tap the screen again
     if (navigator.vibrate) navigator.vibrate(300);
     beep(300, 250);
   }
+  $('giveUpBtn').onclick = () => reloadInto({});
 
-  // Some phones stop NFC polling while the camera is open, so the camera is
-  // switched off while waiting for a card and switched back on afterwards.
+  // ---------- Menu: read / erase a card (fresh page, like a write) ----------
+
+  $('menuBtn').onclick = e => { e.stopPropagation(); show('menu', $('menu').classList.contains('hidden')); };
+  document.addEventListener('click', e => { if (!e.target.closest('#menu')) show('menu', false); });
+  function openTool(t) {
+    show('menu', false);
+    if (!('NDEFReader' in window)) { setStatus('This browser cannot use NFC'); return; }
+    state = 'handoff'; stopCamera(); setTimeout(() => reloadInto({ tool: t }), 150);
+  }
+  $('readBtn').onclick = () => openTool('read');
+  $('eraseBtn').onclick = () => openTool('erase');
+
+  function startTool(t) {
+    state = 'tool'; tool = t;
+    setStatus(t === 'read' ? 'Read card' : 'Erase card');
+    armTap(t === 'read' ? 'Tap the screen to read a card' : 'Tap the screen to erase a card',
+      t === 'read' ? '' : 'Everything on the card will be deleted.');
+  }
+
+  async function doTool() {
+    if (nfcCtl) nfcCtl.abort();
+    const ctl = nfcCtl = new AbortController();
+    if (tool === 'erase') {
+      try {
+        await new NDEFReader().write({ records: [{ recordType: 'empty' }] }, { signal: ctl.signal, overwrite: true });
+        if (ctl === nfcCtl) onDone('Card erased', '', {});
+      } catch (e) {
+        if (ctl === nfcCtl && e.name !== 'AbortError') onFailed('Erase failed', '', e, { tool: 'erase' });
+      }
+      return;
+    }
+    try {
+      const r = new NDEFReader();
+      r.onreading = ev => { if (ctl === nfcCtl) { ctl.abort(); nfcCtl = null; showRead(ev); } };
+      r.onreadingerror = () => { if (ctl === nfcCtl) $('diag').textContent = 'Could not read that card. Hold it still and try again.'; };
+      await r.scan({ signal: ctl.signal });
+    } catch (e) {
+      if (ctl === nfcCtl && e.name !== 'AbortError') onFailed('Read failed', '', e, { tool: 'read' });
+    }
+  }
+
+  function decodeRecord(rec) {
+    const dec = enc => { try { return new TextDecoder(enc || 'utf-8').decode(rec.data); } catch (_) { return ''; } };
+    const hex = () => rec.data ? Array.from(new Uint8Array(rec.data.buffer, rec.data.byteOffset, rec.data.byteLength))
+      .map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ') : '';
+    switch (rec.recordType) {
+      case 'url': case 'absolute-url': return 'URI: ' + dec();
+      case 'text': return 'Text: ' + dec(rec.encoding) + (rec.lang ? ' (' + rec.lang + ')' : '');
+      case 'mime': return 'MIME ' + rec.mediaType + ': ' + dec().slice(0, 200);
+      case 'empty': return 'Empty record';
+      case 'smart-poster': return 'Smart poster';
+      default: return rec.recordType + ': ' + hex().slice(0, 200);
+    }
+  }
+
+  function showRead(ev) {
+    const recs = (ev.message && ev.message.records || []).filter(r => r.recordType !== 'empty');
+    const lines = ['Serial number: ' + (ev.serialNumber || 'not shown by the browser').toUpperCase()];
+    lines.push('');
+    if (!recs.length) lines.push('Records: none (empty card)');
+    else { lines.push('Records (' + recs.length + '):'); recs.forEach((r, i) => lines.push('#' + (i + 1) + ' ' + decodeRecord(r))); }
+    lines.push('', 'Chip type, size and lock state need the Android app (browsers only see the serial and records).');
+    document.body.className = 'result' + (mode === 'isic' ? ' isic' : '');
+    $('tapIcon').textContent = '💳'; $('tapText').textContent = 'Card read'; $('diag').textContent = '';
+    $('info').textContent = lines.join('\n'); show('info', true);
+    setStatus('Card read');
+    show('nudgeBtns', false); show('resultBtns', true);
+    if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+    beep(1500, 150);
+  }
+  $('againBtn').onclick = () => reloadInto({ tool: 'read' });
+  $('closeBtn').onclick = () => reloadInto({});
+
+  // ---------- Camera ----------
+
   // Chrome on Samsung phones often opens the wide-angle lens, which can't focus up
-  // close. Prefer the main back lens ("camera2 0" / lowest-numbered back camera),
-  // turn on continuous autofocus, and allow zoom for small QR codes.
+  // close. Use the main back lens (lowest-numbered back camera) with continuous autofocus.
   const camConstraints = id => ({ audio: false, video: Object.assign(
     { width: { ideal: 1920 }, height: { ideal: 1080 } },
     id ? { deviceId: { exact: id } } : { facingMode: { ideal: 'environment' } }) });
@@ -342,67 +510,24 @@
       localStorage.setItem('camId', best || current || '');
     }
     video.srcObject = stream; await video.play();
-    await tuneTrack();
+    const track = stream.getVideoTracks()[0];
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.focusMode && caps.focusMode.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+    } catch (_) {}
   }
-
-  let zoomLevel = Number(localStorage.getItem('zoom') || 1);
-  async function tuneTrack() {
-    const track = video.srcObject && video.srcObject.getVideoTracks()[0];
-    if (!track || !track.getCapabilities) return;
-    const caps = track.getCapabilities();
-    const adv = {};
-    if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
-    if (caps.zoom) adv.zoom = Math.min(Math.max(zoomLevel, caps.zoom.min), caps.zoom.max);
-    show('zoomBtn', !!caps.zoom);
-    $('zoomBtn').textContent = (caps.zoom ? adv.zoom : 1) + '×';
-    try { if (Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] }); } catch (_) {}
-  }
-
-  // Reload the page; carry on without the Start screen if it was already running.
-  $('refreshBtn').onclick = () => {
-    stopCamera();
-    if (state === 'idle') location.reload(); else setTimeout(() => reloadInto({}), 150);
-  };
-
-  $('zoomBtn').onclick = () => {
-    zoomLevel = zoomLevel >= 3 ? 1 : zoomLevel + 1;
-    localStorage.setItem('zoom', zoomLevel);
-    tuneTrack();
-  };
-  $('lensBtn').onclick = async () => {
-    const cams = await backCameras();
-    if (cams.length < 2) { setStatus('Only one camera found'); return; }
-    const cur = localStorage.getItem('camId');
-    const i = cams.findIndex(c => c.deviceId === cur);
-    const next = cams[(i + 1) % cams.length];
-    localStorage.setItem('camId', next.deviceId);
-    if (state === 'paused') { setStatus('Camera is off (lens: ' + (next.label || 'next') + ')'); return; }
-    stopCamera(); await startCamera();
-    setStatus('Camera: ' + (next.label || 'next lens'));
-  };
 
   function stopCamera() {
     if (video.srcObject) { video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; }
   }
-
-  function backToScanning() {
-    pendingUrl = null; stopNfc();
-    startCamera().catch(e => setStatus('Camera did not restart: ' + (e.message || e.name)));
-    document.body.className = '';
-    show('tap', false); show('cancelBtns', false); show('confirmBtns', false); show('retryBtns', false); show('nudgeBtns', false);
-    setStatus('Point at a QR code');
-    state = 'scanning';
-  }
-  $('cancelBtn').onclick = () => reloadInto({});
-  $('giveUpBtn').onclick = () => reloadInto({});
 
   async function keepAwake() {
     try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
   }
   async function retryCamera() {
     if (state !== 'scanning' || video.srcObject || document.visibilityState !== 'visible') return;
-    try { await startCamera(); await initDecoder(); setStatus('Point at a QR code'); }
-    catch (_) { setStatus('Camera busy. Tap Camera on to try again.'); setCamBtn(false); state = 'paused'; }
+    try { await startCamera(); await initDecoder(); setStatus(idleText()); }
+    catch (_) { setStatus('Camera busy. Trying again…'); setTimeout(retryCamera, 1500); }
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || state === 'idle') return;
@@ -410,27 +535,17 @@
     if (state === 'scanning' && !video.srcObject) retryCamera();
   });
 
-  // Camera on/off. Off pauses scanning and frees the camera; a write turns it back on.
-  function setCamBtn(on) { $('camBtn').textContent = on ? 'Camera off' : 'Camera on'; }
-  $('camBtn').onclick = async () => {
-    if (state === 'scanning' || state === 'confirm') {
-      stopCamera(); state = 'paused'; setCamBtn(false);
-      show('confirmBtns', false); document.body.className = 'paused';
-      setStatus('Camera is off', '');
-    } else if (state === 'paused') {
-      setStatus('Starting camera…'); document.body.className = '';
-      try { await startCamera(); await initDecoder(); state = 'scanning'; setCamBtn(true); setStatus('Point at a QR code'); }
-      catch (e) { setStatus('Camera did not start: ' + (e.message || e.name)); }
-    }
-  };
-
   async function nfcPermission() {
     try { return (await navigator.permissions.query({ name: 'nfc' })).state; } catch (_) { return 'unknown'; }
   }
 
   async function begin(err) {
-    if (saved.pendingUrl) {           // came back from Retry: go straight to the card
-      show('overlay', false); keepAwake(); startWriting(saved.pendingUrl);
+    if (saved.pendingUrl) {           // a scanned link, or Retry: go straight to the card
+      show('overlay', false); keepAwake(); startWriting(saved.pendingUrl, saved.key);
+      return true;
+    }
+    if (saved.tool) {                 // menu: read / erase
+      show('overlay', false); keepAwake(); startTool(saved.tool);
       return true;
     }
     try {
@@ -451,6 +566,8 @@
     keepAwake();
     show('overlay', false);
     state = 'scanning';
+    setStatus(idleText());
+    if (mode === 'isic') loadOcr().catch(e => setStatus('Text reader did not load: ' + (e.message || e)));
     scanLoop();
     return true;
   }
@@ -463,7 +580,7 @@
     }
     if (await nfcPermission() !== 'granted') {
       // First time only: ask for NFC permission from this tap, then start on a fresh page
-      // so the permission check doesn't use up the page's one write.
+      // so the permission check doesn't use up the page's one NFC action.
       try {
         const probe = new NDEFReader(), pc = new AbortController();
         await probe.scan({ signal: pc.signal }); pc.abort();
@@ -478,6 +595,7 @@
     await begin(err);
   };
 
+  setMode(mode);
   // After an automatic reload, carry on without the Start screen.
   if (saved.running && 'NDEFReader' in window) begin($('startErr'));
 })();
